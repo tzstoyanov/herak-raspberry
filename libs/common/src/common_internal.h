@@ -65,7 +65,7 @@ extern "C" {
 	}
 #else
 #define LOOP_FUNC_RUN(N, F, args...) { F(args); wd_update(); }
-#define LOOP_RET_FUNC_RUN(N, F, args...) { (R) = F(args); wd_update(); }
+#define LOOP_RET_FUNC_RUN(N, R, F, args...) { (R) = F(args); wd_update(); }
 #endif
 
 typedef struct {
