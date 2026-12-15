@@ -113,9 +113,9 @@ static int cmd_set_status(cmd_run_context_t *ctx, char *params, void *user_data,
 
 	set = (int)strtol(val, NULL, 10);
 	if (ch_stat)
-		octx->data.status.ch_enabled = ((set != 0) ? 1 : 0);
+		octx->data.config.ch_enabled = ((set != 0) ? 1 : 0);
 	else
-		octx->data.status.dhw_enabled = ((set != 0) ? 1 : 0);
+		octx->data.config.dhw_enabled = ((set != 0) ? 1 : 0);
 
 	return 0;
 
@@ -147,18 +147,33 @@ static int cmd_set_param_float(cmd_run_context_t *ctx, char *params, void *user_
 
 	switch (id) {
 	case DATA_ID_TSET:
+		octx->data.config.ch_soft.enable = false;
 		if (f > octx->data.dev_config.ch_temperature_setpoint_rangemax)
 			f = octx->data.dev_config.ch_temperature_setpoint_rangemax;
-		else if (f < octx->data.dev_config.ch_temperature_setpoint_rangemin)
+		else if (f < octx->data.dev_config.ch_temperature_setpoint_rangemin) {
+			if (f < (2*TEMP_HYSTERESIS))
+				octx->data.config.ch_soft.desired = (2*TEMP_HYSTERESIS);
+			else
+				octx->data.config.ch_soft.desired = f;
+
+			octx->data.config.ch_soft.enable = true;
 			f = octx->data.dev_config.ch_temperature_setpoint_rangemin;
-		octx->data.param_desired.ch_temperature_setpoint = f;
+		}
+		octx->data.config.param.ch_temperature_setpoint = f;
 		break;
 	case DATA_ID_TDHWSET:
+		octx->data.config.dhw_soft.enable = false;
 		if (f > octx->data.dev_config.dhw_temperature_setpoint_rangemax)
 			f = octx->data.dev_config.dhw_temperature_setpoint_rangemax;
-		else if (f < octx->data.dev_config.dhw_temperature_setpoint_rangemin)
+		else if (f < octx->data.dev_config.dhw_temperature_setpoint_rangemin) {
+			if (f < (2*TEMP_HYSTERESIS))
+				octx->data.config.dhw_soft.desired = (2*TEMP_HYSTERESIS);
+			else
+				octx->data.config.dhw_soft.desired = f;
+			octx->data.config.dhw_soft.enable = true;
 			f = octx->data.dev_config.dhw_temperature_setpoint_rangemin;
-		octx->data.param_desired.dhw_temperature_setpoint = f;
+		}
+		octx->data.config.param.dhw_temperature_setpoint = f;
 		break;
 	default:
 		goto out_err;

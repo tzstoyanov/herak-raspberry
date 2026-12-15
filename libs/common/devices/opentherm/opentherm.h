@@ -29,12 +29,20 @@ extern "C" {
 #define GAS_TOTAL_RESET_MSEC	300000	// 5 min
 #define MODULATION_MEASURE_MSEC	1000	// 1 sec
 
+#define TEMP_HYSTERESIS			2		// *C
+
 typedef struct {
 	float ch_temperature_setpoint;			// DATA_ID_TSET
 	float dhw_temperature_setpoint;			// DATA_ID_TDHWSET
 	float ch_max;							// DATA_ID_MAXTSET
 	float dhw_max;							// DATA_ID_TDHWSET
 } opentherm_data_write_t;
+
+typedef struct {
+	bool	enable;
+	float	desired;
+	bool	running;
+} opentherm_soft_control_t;
 
 typedef struct {	/* Static device data */
 	bool force;
@@ -80,15 +88,19 @@ typedef struct {	/* Sensors */
 	float gas_flow;
 	int mod_level_count;
 	float mod_level_mean;
+
+	float flow_ch_temperature;			// DATA_ID_TBOILER + logic
+	float flow_dhw_temperature;			// DATA_ID_TBOILER + logic
+	float return_ch_temperature;		// DATA_ID_TRET + logic
+	float return_dhw_temperature;		// DATA_ID_TRET + logic
+	uint8_t flow_ch_temperature_valid:1;
+	uint8_t flow_dwh_temperature_valid:1;
+	uint8_t return_ch_temperature_valid:1;
+	uint8_t return_dhw_temperature_valid:1;
 } opentherm_measure_data_t;
 
 typedef struct {	/* status */
 	bool force;
-	uint8_t ch_enabled:1;					// DATA_ID_STATUS
-	uint8_t dhw_enabled:1;					// DATA_ID_STATUS
-	uint8_t cooling_enabled:1;				// DATA_ID_STATUS
-	uint8_t otc_active:1;					// DATA_ID_STATUS
-	uint8_t ch2_enabled:1;					// DATA_ID_STATUS
 	uint8_t ch_active:1;					// DATA_ID_STATUS
 	uint8_t dhw_active:1;					// DATA_ID_STATUS
 	uint8_t flame_active:1;					// DATA_ID_STATUS
@@ -125,6 +137,20 @@ typedef struct {	/* Statistics */
 } opentherm_stats_data_t;
 
 typedef struct {
+	/* Software controlled temperatures */
+	opentherm_soft_control_t ch_soft;
+	opentherm_soft_control_t dhw_soft;
+
+	/* User configured params */
+	opentherm_data_write_t param;
+	uint8_t ch_enabled:1;		// Central Heating
+	uint8_t dhw_enabled:1;		// Domestic Hot Water
+	uint8_t ch2_enabled:1;		// Central Heating 2
+	uint8_t cooling_enabled:1;
+	uint8_t otc_enable:1;		// Outside Temperature Compensation
+} opentherm_user_config_t;
+
+typedef struct {
 	/* read */
 	opentherm_measure_data_t		data;
 	opentherm_errors_data_t			errors;
@@ -132,6 +158,8 @@ typedef struct {
 	opentherm_device_static_data_t	dev_static;
 	opentherm_status_data_t			status;
 	opentherm_stats_data_t			stats;
+	opentherm_user_config_t			config;
+
 	/* Calculate gas consumption for GAS_TOTAL_RESET_MSEC interval */
 	float qmin; // Minimum gas consumption in liters per sec
 	float qmax;	// Maximum gas in consumption liters per sec
@@ -140,8 +168,7 @@ typedef struct {
 	bool  gas_send;
 
 	/* write */
-	opentherm_data_write_t param_desired;
-	opentherm_data_write_t param_actual;
+	opentherm_data_write_t param;
 } opentherm_data_t;
 
 typedef enum {

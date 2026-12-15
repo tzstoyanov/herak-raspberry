@@ -308,12 +308,28 @@ static bool opentherm_read_data(opentherm_context_t *ctx)
 		DATA_READ(ctx->data.data.ch_pressure, repl.f);
 	if (!ot_cmd_read(ctx, DATA_ID_DHW_FLOW_RATE, NULL, &repl))
 		DATA_READ(ctx->data.data.dhw_flow_rate, repl.f);
-	if (!ot_cmd_read(ctx, DATA_ID_TBOILER, NULL, &repl))
+	if (!ot_cmd_read(ctx, DATA_ID_TBOILER, NULL, &repl)) {
 		DATA_READ(ctx->data.data.flow_temperature, repl.f);
+		if (ctx->data.status.dhw_active) {
+			ctx->data.data.flow_dhw_temperature = ctx->data.data.flow_temperature;
+			ctx->data.data.flow_dwh_temperature_valid = true;
+		} else {
+			ctx->data.data.flow_ch_temperature = ctx->data.data.flow_temperature;
+			ctx->data.data.flow_ch_temperature_valid = true;
+		}
+	}
 	if (!ot_cmd_read(ctx, DATA_ID_TDHW, NULL, &repl))
 		DATA_READ(ctx->data.data.dhw_temperature, repl.f);
-	if (!ot_cmd_read(ctx, DATA_ID_TRET, NULL, &repl))
+	if (!ot_cmd_read(ctx, DATA_ID_TRET, NULL, &repl)) {
 		DATA_READ(ctx->data.data.return_temperature, repl.f);
+		if (ctx->data.status.dhw_active) {
+			ctx->data.data.return_dhw_temperature = ctx->data.data.return_temperature;
+			ctx->data.data.return_dhw_temperature_valid = true;
+		} else {
+			ctx->data.data.return_ch_temperature = ctx->data.data.return_temperature;
+			ctx->data.data.return_ch_temperature_valid = true;
+		}
+	}
 	if (!ot_cmd_read(ctx, DATA_ID_TEXHAUST, NULL, &repl))
 		DATA_READ(ctx->data.data.exhaust_temperature, repl.f);
 
@@ -339,14 +355,14 @@ static int opentherm_sync_param_f(opentherm_context_t *ctx, int cmd, float *desi
 static bool opentherm_sync_params(opentherm_context_t *ctx)
 {
 	opentherm_sync_param_f(ctx, DATA_ID_MAXTSET,
-						   &ctx->data.param_desired.ch_max,
-						   &ctx->data.param_actual.ch_max);
+						   &ctx->data.config.param.ch_max,
+						   &ctx->data.param.ch_max);
 	opentherm_sync_param_f(ctx, DATA_ID_TDHWSET,
-						   &ctx->data.param_desired.dhw_temperature_setpoint,
-						   &ctx->data.param_actual.dhw_temperature_setpoint);
+						   &ctx->data.config.param.dhw_temperature_setpoint,
+						   &ctx->data.param.dhw_temperature_setpoint);
 	opentherm_sync_param_f(ctx, DATA_ID_TSET,
-						   &ctx->data.param_desired.ch_temperature_setpoint,
-						   &ctx->data.param_actual.ch_temperature_setpoint);
+						   &ctx->data.config.param.ch_temperature_setpoint,
+						   &ctx->data.param.ch_temperature_setpoint);
 
 	return true;
 }
@@ -374,6 +390,54 @@ static void opentherm_read_errors(opentherm_context_t *ctx)
 
 }
 
+static bool is_ch_enabled(opentherm_data_t *data)
+{
+	int hysteresis = 0;
+
+	if (!data->config.ch_enabled)
+		return false;	// Disabled by the user
+	if (!data->config.ch_soft.enable)
+		return true;	// Controlled by the boiler
+	// Software controlled:
+	if (!data->data.return_ch_temperature_valid)
+		return false; // No valid reading from device yet
+
+	if (data->config.ch_soft.running)
+		hysteresis = TEMP_HYSTERESIS;
+	else
+		hysteresis = -TEMP_HYSTERESIS;
+	if ((data->config.ch_soft.desired + hysteresis) > data->data.return_ch_temperature)
+		data->config.ch_soft.running = true;
+	else
+		data->config.ch_soft.running = false;
+
+	return data->config.ch_soft.running;
+}
+
+static bool is_dhw_enabled(opentherm_data_t *data)
+{
+	int hysteresis = 0;
+
+	if (!data->config.dhw_enabled)
+		return false;	// Disabled by the user
+	if (!data->config.dhw_soft.enable)
+		return true;	// Controlled by the boiler
+	// Software controlled:
+	if (!data->data.return_dhw_temperature_valid)
+		return false; // No valid reading from device yet
+
+	if (data->config.dhw_soft.running)
+		hysteresis = TEMP_HYSTERESIS;
+	else
+		hysteresis = -TEMP_HYSTERESIS;
+	if ((data->config.dhw_soft.desired + hysteresis) > data->data.return_dhw_temperature)
+		data->config.dhw_soft.running = true;
+	else
+		data->config.dhw_soft.running = false;
+
+	return data->config.dhw_soft.running;
+}
+
 #define STATUS_READ(S, V)\
 	{ if ((S) != (V)) { ctx->data.status.force = true; (S) = (V); }}
 static int opentherm_exchange_status(opentherm_context_t *ctx)
@@ -381,15 +445,15 @@ static int opentherm_exchange_status(opentherm_context_t *ctx)
 	ot_data_t req = {0}, repl = {0};
 	int ret;
 
-	if (ctx->data.status.ch_enabled)
+	if (is_ch_enabled(&ctx->data))
 		req.u8arr[1] |= 0x01;
-	if (ctx->data.status.dhw_enabled)
+	if (is_dhw_enabled(&ctx->data))
 		req.u8arr[1] |= 0x02;
-	if (ctx->data.status.cooling_enabled)
+	if (ctx->data.config.cooling_enabled)
 		req.u8arr[1] |= 0x04;
-	if (ctx->data.status.otc_active)
+	if (ctx->data.config.otc_enable)
 		req.u8arr[1] |= 0x08;
-	if (ctx->data.status.ch2_enabled)
+	if (ctx->data.config.ch2_enabled)
 		req.u8arr[1] |= 0x10;
 
 	ret = ot_cmd_read(ctx, DATA_ID_STATUS, &req, &repl);
@@ -420,7 +484,7 @@ static void opentherm_read_cfg_data(opentherm_context_t *ctx)
 		CFG_READ(ctx->data.dev_config.ch_max_cfg, repl.u8arr[1]);
 		CFG_READ(ctx->data.dev_config.ch_min_cfg, repl.u8arr[0]);
 		if (ctx->data.dev_config.ch_max_cfg) {
-			ctx->data.param_desired.ch_max = ctx->data.dev_config.ch_max_cfg;
+			ctx->data.config.param.ch_max = ctx->data.dev_config.ch_max_cfg;
 			ctx->data.dev_config.ch_temperature_setpoint_rangemax = ctx->data.dev_config.ch_max_cfg;
 		}
 		if (ctx->data.dev_config.ch_min_cfg > 0)
@@ -430,16 +494,16 @@ static void opentherm_read_cfg_data(opentherm_context_t *ctx)
 		CFG_READ(ctx->data.dev_config.dhw_max_cfg, repl.u8arr[1]);
 		CFG_READ(ctx->data.dev_config.dhw_min_cfg, repl.u8arr[0]);
 		if (ctx->data.dev_config.dhw_max_cfg) {
-			ctx->data.param_desired.dhw_max = ctx->data.dev_config.dhw_max_cfg;
+			ctx->data.config.param.dhw_max = ctx->data.dev_config.dhw_max_cfg;
 			ctx->data.dev_config.dhw_temperature_setpoint_rangemax = ctx->data.dev_config.dhw_max_cfg;
 		}
 		if (ctx->data.dev_config.dhw_min_cfg > 0)
 			ctx->data.dev_config.dhw_temperature_setpoint_rangemin = ctx->data.dev_config.dhw_min_cfg;
 	}
 	if (!ot_cmd_read(ctx, DATA_ID_MAXTSET, NULL, &repl))
-		CFG_READ(ctx->data.param_actual.ch_max, repl.f);
+		CFG_READ(ctx->data.param.ch_max, repl.f);
 	//if (!ot_cmd_read(ctx, DATA_ID_TDHWSET, NULL, &repl))
-	//	CFG_READ(ctx->data.param_actual.dhw_max, repl.f);
+	//	CFG_READ(ctx->data.param.dhw_max, repl.f);
 }
 
 #define STATIC_READ(S, V)\
@@ -526,18 +590,22 @@ bool opentherm_dev_log(opentherm_context_t *ctx)
 					  ctx->data.qmin*60*60, ctx->data.qmax*60*60);
 		hlog_info(OTHM_MODULE, "Params");
 		hlog_info(OTHM_MODULE, "  CH %s / %s",
-					ctx->data.status.ch_enabled ? "enabled" : "disabled",
+					is_ch_enabled(&ctx->data) ? "enabled" : "disabled",
 					ctx->data.status.ch_active ? "running" : "not running");
 		hlog_info(OTHM_MODULE, "  DHW %s / %s",
-					ctx->data.status.dhw_enabled ? "enabled" : "disabled",
+					is_dhw_enabled(&ctx->data) ? "enabled" : "disabled",
 					ctx->data.status.dhw_active ? "running" : "not running");
 		hlog_info(OTHM_MODULE, "  CH set: %3.2f/%3.2f*C",
-				ctx->data.param_desired.ch_temperature_setpoint, ctx->data.param_actual.ch_temperature_setpoint);
+				ctx->data.config.param.ch_temperature_setpoint, ctx->data.param.ch_temperature_setpoint);
+		if (ctx->data.config.ch_soft.enable)
+			hlog_info(OTHM_MODULE, "  CH software controlled %3.2f*C", ctx->data.config.ch_soft.desired);
 		hlog_info(OTHM_MODULE, "  CH range: %d:%d*C (%3.2f/%3.2f*C)",
 				ctx->data.dev_config.ch_min_cfg, ctx->data.dev_config.ch_max_cfg,
 				ctx->data.dev_config.ch_temperature_setpoint_rangemin, ctx->data.dev_config.ch_temperature_setpoint_rangemax);
 		hlog_info(OTHM_MODULE, "  DHW set: %3.2f/%3.2f*C",
-				ctx->data.param_desired.dhw_temperature_setpoint, ctx->data.param_actual.dhw_temperature_setpoint);
+				ctx->data.config.param.dhw_temperature_setpoint, ctx->data.param.dhw_temperature_setpoint);
+		if (ctx->data.config.dhw_soft.enable)
+			hlog_info(OTHM_MODULE, "  DHW software controlled %3.2f*C", ctx->data.config.dhw_soft.desired);
 		hlog_info(OTHM_MODULE, "  DWH range: %d:%d*C (%3.2f/%3.2f*C)",
 				ctx->data.dev_config.dhw_min_cfg, ctx->data.dev_config.dhw_max_cfg,
 				ctx->data.dev_config.dhw_temperature_setpoint_rangemin, ctx->data.dev_config.dhw_temperature_setpoint_rangemax);
@@ -551,6 +619,10 @@ bool opentherm_dev_log(opentherm_context_t *ctx)
 		hlog_info(OTHM_MODULE, "  Domestic Hot Water flow: %3.2fl/min", ctx->data.data.dhw_flow_rate);
 		hlog_info(OTHM_MODULE, "  Domestic Hot Water temperature: %3.2f*C", ctx->data.data.dhw_temperature);
 		hlog_info(OTHM_MODULE, "  Return Water temperature: %3.2f*C", ctx->data.data.return_temperature);
+		hlog_info(OTHM_MODULE, "  CH temperatures: %3.2f/%3.2f*C",
+				  ctx->data.data.flow_ch_temperature, ctx->data.data.return_ch_temperature);
+		hlog_info(OTHM_MODULE, "  DHW temperatures: %3.2f/%3.2f*C",
+				  ctx->data.data.flow_dhw_temperature, ctx->data.data.return_dhw_temperature);
 		in_progress++;
 		break;
 	case 2:

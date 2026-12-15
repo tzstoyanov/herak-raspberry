@@ -27,12 +27,20 @@ static int mqtt_data_send(opentherm_context_t *ctx)
 	/* Data */
 	ADD_MQTT_MSG("{");
 	ADD_MQTT_MSG_VAR("\"time\":\"%s\"", get_current_time_str(time_buff, TIME_STR));
-	ADD_MQTT_MSG_VAR(",\"ch_set\":%3.2f", ctx->data.param_actual.ch_temperature_setpoint);
-	ADD_MQTT_MSG_VAR(",\"dhw_set\":%3.2f", ctx->data.param_actual.dhw_temperature_setpoint);
+	if (ctx->data.config.ch_soft.enable) {
+		ADD_MQTT_MSG_VAR(",\"ch_set\":%3.2f", ctx->data.config.ch_soft.desired);
+	} else {
+		ADD_MQTT_MSG_VAR(",\"ch_set\":%3.2f", ctx->data.param.ch_temperature_setpoint);
+	}
+	if (ctx->data.config.dhw_soft.enable) {
+		ADD_MQTT_MSG_VAR(",\"dhw_set\":%3.2f", ctx->data.config.dhw_soft.desired);
+	} else {
+		ADD_MQTT_MSG_VAR(",\"dhw_set\":%3.2f", ctx->data.param.dhw_temperature_setpoint);
+	}
 	ADD_MQTT_MSG_VAR(",\"ch\":%d", ctx->data.status.ch_active);
 	ADD_MQTT_MSG_VAR(",\"dhw\":%d", ctx->data.status.dhw_active);
-	ADD_MQTT_MSG_VAR(",\"ch_enabled\":%d", ctx->data.status.ch_enabled);
-	ADD_MQTT_MSG_VAR(",\"dhw_enabled\":%d", ctx->data.status.dhw_enabled);
+	ADD_MQTT_MSG_VAR(",\"ch_enabled\":%d", ctx->data.config.ch_enabled);
+	ADD_MQTT_MSG_VAR(",\"dhw_enabled\":%d", ctx->data.config.dhw_enabled);
 	ADD_MQTT_MSG_VAR(",\"flame\":%d", ctx->data.status.flame_active);
 	ADD_MQTT_MSG_VAR(",\"flow_temp\":%3.2f", ctx->data.data.flow_temperature);
 	ADD_MQTT_MSG_VAR(",\"ret_temp\":%3.2f", ctx->data.data.return_temperature);
