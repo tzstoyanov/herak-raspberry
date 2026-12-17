@@ -292,6 +292,21 @@ int rsensor_get_index(char *name)
 	return -1;
 }
 
+char *rsensor_get_name(int idx)
+{
+	struct rsens_context_t *ctx = rsens_context_get();
+
+	if (!ctx)
+		return NULL;
+
+	if (idx < 0 || idx >= RSENS_MAX)
+		return NULL;
+	if (!ctx->sensors[idx])
+		return NULL;
+
+	return ctx->sensors[idx]->name;
+}
+
 int rsensor_get_value(int index, float *val)
 {
 	struct rsens_context_t *ctx = rsens_context_get();

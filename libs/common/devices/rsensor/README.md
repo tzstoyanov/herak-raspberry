@@ -28,5 +28,6 @@ REMOTE_SENSOR     sensor1:test/sensors/data:temperature;sensor2:test/health;sens
 ## APIs
 ```
 int rsensor_get_index(char *name);
+char *rsensor_get_name(int idx);
 int rsensor_get_value(int index, float *val);
 ```
