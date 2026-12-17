@@ -37,6 +37,10 @@ void devices_register_and_init(void)
 	DEV_REGISTER(soil_register);
 #endif /* HAVE_SOIL */
 
+#ifdef HAVE_REMOTE_SENSOR
+	DEV_REGISTER(rsens_register);
+#endif /* HAVE_REMOTE_SENSOR */
+
 #ifdef HAVE_OPENTHERM
 	DEV_REGISTER(opentherm_register);
 #endif /* HAVE_OPENTHERM */
@@ -68,10 +72,6 @@ void devices_register_and_init(void)
 #ifdef HAVE_THERMOSTAT
 	DEV_REGISTER(thermostat_register);
 #endif /* HAVE_THERMOSTAT */
-
-#ifdef HAVE_REMOTE_SENSOR
-	DEV_REGISTER(rsens_register);
-#endif /* HAVE_REMOTE_SENSOR */
 
 #ifdef HAVE_SONIC_A20
 	DEV_REGISTER(sonica20_register);

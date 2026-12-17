@@ -42,6 +42,7 @@ typedef struct {
 	bool	enable;
 	float	desired;
 	bool	running;
+	int		sensor_idx; // Remote sensor index, or -1 for return_temperature
 } opentherm_soft_control_t;
 
 typedef struct {	/* Static device data */

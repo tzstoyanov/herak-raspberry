@@ -12,12 +12,15 @@ option(ADD_OPENTHERM "OneTherm device" ON)
 ### Configuration parameters in `params.txt` file:
 ```
 OPENTHERM_PINS     <RX gpio pin>;<TX gpio pin>
-OPENTHERM_Q         <Qmin>;<Qmax>
+OPENTHERM_Q        <Qmin>;<Qmax>
+OPENTHERM_TSENS    <remote sensor name>
 ```
 - `OPENTHERM_PINS`, mandatory. `<RX gpio pin>` and `<TX gpio pin>` are the Raspberry pins where OpenTherm RX and TX are attached.
 - `OPENTHERM_Q`, optional.`Qmin` and `Qmax` is the minimum and maximum gas consumption, in l/h float number. The parameter is used to calculate gas consumption based on relative modulation levels. If not set, gas consumption will not be calculated.  
 For LPG gas, use that formula to convert from kg/h to l/h:  
 `<l/h> = <kg/h> / 0.514`
+- `OPENTHERM_RSENS_CH`, optional. Name of a [remote sensor](../../devices/rsensor/README.md) to use, when the CH is controlled by the raspberry. If omitted, the return water temperature is used.  
+- `OPENTHERM_RSENS_DWH`, optional. Name of a [remote sensor](../../devices/rsensor/README.md) to use, when the DHW is controlled by the raspberry. If omitted, the return water temperature is used.  
 
 Example configuration OpenTherm device, attached to GPIO 15 and 14 pins with gas consumption between 0.47kg/h and
 2.24kg/h:
@@ -80,6 +83,8 @@ The commands can be executed using the [commands engine](../../services/commands
 - `opentherm?dhw_temp:<0..100>` - Temperature of Disable Domestic Hot Water.  
 - `opentherm?ch_temp:<0..100>`  - Temperature of Central Heating.  
 - `opentherm?stat_reset`        - Reset statistics.  
+- `opentherm?sensor_ch[:name]`  - Name of the [remote sensor](../../devices/rsensor/README.md) to use, when the CH is controlled by the raspberry. If omitted, the return water temperature is used.  
+- `opentherm?sensor_dhw[:name]`  - Name of a [remote sensor](../../devices/rsensor/README.md) to use, when the DHW is controlled by the raspberry. If omitted, the return water temperature is used.  
 
 ## Example
 Set the temperature to 45°C and turn `on` the Central Heating:  

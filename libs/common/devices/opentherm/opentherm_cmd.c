@@ -95,6 +95,62 @@ static int cmd_write(cmd_run_context_t *ctx, char *cmd, char *params, void *user
 	return cmd_send(ctx, params, user_data, false);
 }
 
+#ifdef HAVE_REMOTE_SENSOR
+static int cmd_sensor_temperature(cmd_run_context_t *ctx, char *params, void *user_data, bool ch)
+{
+	opentherm_context_t *octx = (opentherm_context_t *)user_data;
+	char *t = NULL;
+	int ret, idx = -1;
+
+	UNUSED(ctx);
+	ret = cmd_get_param_str(params, &t, NULL);
+	if (!ret && t) {
+		idx = rsensor_get_index(t);
+		if (idx < 0)
+			hlog_warning(OTHM_MODULE,
+						 "Cannot find remote sensor with name [%s], fail back to return_temperature", t);
+	}
+
+	if (ch) {
+		octx->data.config.ch_soft.sensor_idx = idx;
+#ifdef HAVE_SYS_CFG_STORE
+		if (t)
+			cfgs_param_set((char *)OPENTHERM_RSENS_CH, t);
+		else
+			cfgs_param_del((char *)OPENTHERM_RSENS_CH);
+#endif	/* HAVE_SYS_CFG_STORE */
+	} else {
+		octx->data.config.dhw_soft.sensor_idx = idx;
+#ifdef HAVE_SYS_CFG_STORE
+		if (t)
+			cfgs_param_set((char *)OPENTHERM_RSENS_DHW, t);
+		else
+			cfgs_param_del((char *)OPENTHERM_RSENS_DHW);
+#endif	/* HAVE_SYS_CFG_STORE */
+	}
+
+	if (IS_CMD_LOG(octx->log_mask))
+		hlog_info(OTHM_MODULE, "Using sensor %s for %s control",
+			(idx < 0) ? "return_temperature" : t,
+			ch ? "CH" : "DHW");
+
+	return 0;
+}
+
+static int cmd_sensor_ch(cmd_run_context_t *ctx, char *cmd, char *params, void *user_data)
+{
+	UNUSED(cmd);
+	return cmd_sensor_temperature(ctx, params, user_data, true);
+}
+
+static int cmd_sensor_dhw(cmd_run_context_t *ctx, char *cmd, char *params, void *user_data)
+{
+	UNUSED(cmd);
+	return cmd_sensor_temperature(ctx, params, user_data, false);
+}
+
+#endif	/* HAVE_REMOTE_SENSOR */
+
 static int cmd_set_status(cmd_run_context_t *ctx, char *params, void *user_data, bool ch_stat)
 {
 	opentherm_context_t *octx = (opentherm_context_t *)user_data;
@@ -253,6 +309,10 @@ static app_command_t opentherm_user_commands[] = {
 	{"ch_temp", TEMP_CMD_HELP, cmd_set_ch_temp},
 	{"scan", NULL, cmd_scan_all},
 	{"stat_reset", NULL, oth_statistics_reset},
+#ifdef HAVE_REMOTE_SENSOR
+	{"sensor_ch", ":<name>", cmd_sensor_ch},
+	{"sensor_dhw", ":<name>", cmd_sensor_dhw},
+#endif /* HAVE_REMOTE_SENSOR */
 };
 
 app_command_t *opentherm_user_comands_get(int *size)

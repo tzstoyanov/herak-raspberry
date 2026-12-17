@@ -51,10 +51,14 @@ static void opentherm_data_init(opentherm_data_t *data)
 	data->config.param.dhw_temperature_setpoint = 40.0;
 	data->config.param.ch_max = 40.0;
 	data->config.param.dhw_max = 60.0;
+	data->config.ch_soft.sensor_idx = -1;
+	data->config.dhw_soft.sensor_idx = -1;
 }
 
 static int opentherm_config_get(opentherm_context_t **ctx)
 {
+	char *rsen_dhw = USER_PRAM_GET(OPENTHERM_RSENS_DHW);
+	char *rsen_ch = USER_PRAM_GET(OPENTHERM_RSENS_CH);
 	char *config = param_get(OPENTHERM_PINS);
 	char *qm = param_get(OPENTHERM_Q);
 	int rx_pin, tx_pin;
@@ -91,11 +95,26 @@ static int opentherm_config_get(opentherm_context_t **ctx)
 		if (!res && f > 0)
 			(*ctx)->data.qmax = f / (60*60);	// comvert to l/sec
 	}
+#ifdef HAVE_REMOTE_SENSOR
+	if (rsen_ch) {
+		(*ctx)->data.config.ch_soft.sensor_idx = rsensor_get_index(rsen_ch);
+		if ((*ctx)->data.config.ch_soft.sensor_idx < 0)
+			hlog_warning(OTHM_MODULE, "Cannot find [%s] remote CH sensor", rsen_ch);
+	}
+
+	if (rsen_dhw) {
+		(*ctx)->data.config.dhw_soft.sensor_idx = rsensor_get_index(rsen_dhw);
+		if ((*ctx)->data.config.dhw_soft.sensor_idx < 0)
+			hlog_warning(OTHM_MODULE, "Cannot find [%s] remote DHW sensor", rsen_dhw);
+	}
+#endif /* HAVE_REMOTE_SENSOR */
 	ret = 0;
 
 out:
 	free(config);
 	free(qm);
+	free(rsen_ch);
+	free(rsen_dhw);
 	return ret;
 }
 

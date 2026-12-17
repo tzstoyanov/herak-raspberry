@@ -392,21 +392,33 @@ static void opentherm_read_errors(opentherm_context_t *ctx)
 
 static bool is_ch_enabled(opentherm_data_t *data)
 {
+	float t = data->data.return_ch_temperature;
 	int hysteresis = 0;
 
 	if (!data->config.ch_enabled)
 		return false;	// Disabled by the user
 	if (!data->config.ch_soft.enable)
 		return true;	// Controlled by the boiler
+
 	// Software controlled:
+#ifdef HAVE_REMOTE_SENSOR
+	if (data->config.ch_soft.sensor_idx >= 0) {
+		if (rsensor_get_value(data->config.ch_soft.sensor_idx, &t) < 0)
+			return false; // No valid reading yet
+	} else {
+		if (!data->data.return_ch_temperature_valid)
+			return false; // No valid reading from device yet
+	}
+#else /* !HAVE_REMOTE_SENSOR */
 	if (!data->data.return_ch_temperature_valid)
 		return false; // No valid reading from device yet
+#endif /* HAVE_REMOTE_SENSOR */
 
 	if (data->config.ch_soft.running)
 		hysteresis = TEMP_HYSTERESIS;
 	else
 		hysteresis = -TEMP_HYSTERESIS;
-	if ((data->config.ch_soft.desired + hysteresis) > data->data.return_ch_temperature)
+	if ((data->config.ch_soft.desired + hysteresis) > t)
 		data->config.ch_soft.running = true;
 	else
 		data->config.ch_soft.running = false;
@@ -416,21 +428,33 @@ static bool is_ch_enabled(opentherm_data_t *data)
 
 static bool is_dhw_enabled(opentherm_data_t *data)
 {
+	float t = data->data.return_dhw_temperature;
 	int hysteresis = 0;
 
 	if (!data->config.dhw_enabled)
 		return false;	// Disabled by the user
 	if (!data->config.dhw_soft.enable)
 		return true;	// Controlled by the boiler
+
 	// Software controlled:
+#ifdef HAVE_REMOTE_SENSOR
+	if (data->config.dhw_soft.sensor_idx >= 0) {
+		if (rsensor_get_value(data->config.dhw_soft.sensor_idx, &t) < 0)
+			return false; // No valid reading yet
+	} else {
+		if (!data->data.return_dhw_temperature_valid)
+			return false; // No valid reading from device yet
+	}
+#else /* !HAVE_REMOTE_SENSOR */
 	if (!data->data.return_dhw_temperature_valid)
 		return false; // No valid reading from device yet
+#endif /* HAVE_REMOTE_SENSOR */
 
 	if (data->config.dhw_soft.running)
 		hysteresis = TEMP_HYSTERESIS;
 	else
 		hysteresis = -TEMP_HYSTERESIS;
-	if ((data->config.dhw_soft.desired + hysteresis) > data->data.return_dhw_temperature)
+	if ((data->config.dhw_soft.desired + hysteresis) > t)
 		data->config.dhw_soft.running = true;
 	else
 		data->config.dhw_soft.running = false;
@@ -579,6 +603,8 @@ static void opentherm_read_statistics(opentherm_context_t *ctx)
 bool opentherm_dev_log(opentherm_context_t *ctx)
 {
 	static int in_progress;
+	char *sname = NULL;
+	float t;
 
 	if (!opentherm_dev_pio_attached(&ctx->pio))
 		return false;
@@ -597,15 +623,41 @@ bool opentherm_dev_log(opentherm_context_t *ctx)
 					ctx->data.status.dhw_active ? "running" : "not running");
 		hlog_info(OTHM_MODULE, "  CH set: %3.2f/%3.2f*C",
 				ctx->data.config.param.ch_temperature_setpoint, ctx->data.param.ch_temperature_setpoint);
-		if (ctx->data.config.ch_soft.enable)
-			hlog_info(OTHM_MODULE, "  CH software controlled %3.2f*C", ctx->data.config.ch_soft.desired);
+		if (ctx->data.config.ch_soft.enable) {
+			sname = "return_temperature";
+			t = ctx->data.data.return_ch_temperature;
+#ifdef HAVE_REMOTE_SENSOR
+			if (ctx->data.config.ch_soft.sensor_idx >= 0) {
+				sname = rsensor_get_name(ctx->data.config.ch_soft.sensor_idx);
+				if (!sname)
+					sname = "N/A";
+				t = 0;
+				rsensor_get_value(ctx->data.config.ch_soft.sensor_idx, &t);
+			}
+#endif /* HAVE_REMOTE_SENSOR */
+			hlog_info(OTHM_MODULE, "  CH software controlled %3.2f*C, using sensor %s / %3.2f*C",
+					  ctx->data.config.ch_soft.desired, sname, t);
+		}
 		hlog_info(OTHM_MODULE, "  CH range: %d:%d*C (%3.2f/%3.2f*C)",
 				ctx->data.dev_config.ch_min_cfg, ctx->data.dev_config.ch_max_cfg,
 				ctx->data.dev_config.ch_temperature_setpoint_rangemin, ctx->data.dev_config.ch_temperature_setpoint_rangemax);
 		hlog_info(OTHM_MODULE, "  DHW set: %3.2f/%3.2f*C",
 				ctx->data.config.param.dhw_temperature_setpoint, ctx->data.param.dhw_temperature_setpoint);
-		if (ctx->data.config.dhw_soft.enable)
-			hlog_info(OTHM_MODULE, "  DHW software controlled %3.2f*C", ctx->data.config.dhw_soft.desired);
+		if (ctx->data.config.dhw_soft.enable) {
+			sname = "return_temperature";
+			t = ctx->data.data.return_dhw_temperature;
+#ifdef HAVE_REMOTE_SENSOR
+			if (ctx->data.config.dhw_soft.sensor_idx >= 0) {
+				sname = rsensor_get_name(ctx->data.config.dhw_soft.sensor_idx);
+				if (!sname)
+					sname = "N/A";
+				t = 0;
+				rsensor_get_value(ctx->data.config.dhw_soft.sensor_idx, &t);
+			}
+#endif /* HAVE_REMOTE_SENSOR */
+			hlog_info(OTHM_MODULE, "  DHW software controlled %3.2f*C, using sensor %s / %3.2f*C",
+					  ctx->data.config.dhw_soft.desired, sname, t);
+		}
 		hlog_info(OTHM_MODULE, "  DWH range: %d:%d*C (%3.2f/%3.2f*C)",
 				ctx->data.dev_config.dhw_min_cfg, ctx->data.dev_config.dhw_max_cfg,
 				ctx->data.dev_config.dhw_temperature_setpoint_rangemin, ctx->data.dev_config.dhw_temperature_setpoint_rangemax);
