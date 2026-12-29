@@ -20,6 +20,13 @@
 #define MQTT_DATA_LEN		128
 #define MQTT_DELAY_MS		5000
 #define READ_INTERVAL_MS	1000
+#define RESCAN_INTERVAL_MS	300000 // 5 min
+
+#define DEBUG_SENSOR	0x1
+#define DEBUG_READING	0x2
+
+#define IS_DEBUG_READING(C)	((C)->debug & DEBUG_READING)
+#define IS_DEBUG_SENSOR(C)	((C)->debug & DEBUG_SENSOR)
 
 #define PNAME_SIZE	32
 /*
@@ -40,12 +47,14 @@ struct one_wire_sensor {
 	mqtt_component_t mqtt_comp;
 	uint64_t		ok_stat;
 	uint64_t		err_stat;
+	bool			mqtt_added;
 };
 
 struct one_wire_line {
 	int			pin;
 	One_wire	*tempSensor;
 	uint8_t		count_on_line;
+	uint64_t 	last_scan;
 	uint64_t	meassure_now;
 	uint64_t	meassure_last;
 	uint64_t	saved_mapping[ONEWIRE_SENORS_MAX];
@@ -182,12 +191,12 @@ static void one_wire_read_measure(struct one_wire_context_t *ctx, uint8_t idx)
 		line->sensors[i].valid = false;
 		val = line->tempSensor->temperature(line->sensors[i].rom_addr);
 		if (val == One_wire::invalid_conversion) {
-			if (ctx->debug)
+			if (IS_DEBUG_READING(ctx))
 				hlog_info(ONEWIRE_MODULE, "CRC error reading sensor 0x%llX on GPIO %d",
 						  line->sensors[i].address, line->pin);
 			line->sensors[i].err_stat++;
 		} else {
-			if (ctx->debug)
+			if (IS_DEBUG_READING(ctx))
 				hlog_info(ONEWIRE_MODULE, "Got %3.2f°C from sensor 0x%llX on GPIO %d",
 						  val, line->sensors[i].address, line->pin);
 			line->sensors[i].valid = true;
@@ -205,28 +214,65 @@ static void one_wire_mqtt_init(struct one_wire_context_t *ctx, int line)
 	int i;
 
 	for (i = 0; i < ONEWIRE_SENORS_MAX; i++) {
-		if (!ctx->lines[line]->sensors[i].address)
+		if (!ctx->lines[line]->sensors[i].address || ctx->lines[line]->sensors[i].mqtt_added)
 			continue;
 		ctx->lines[line]->sensors[i].mqtt_comp.module = CONST_STR(ONEWIRE_MODULE);
 		ctx->lines[line]->sensors[i].mqtt_comp.platform = CONST_STR("sensor");
 		ctx->lines[line]->sensors[i].mqtt_comp.dev_class = CONST_STR("temperature");
 		ctx->lines[line]->sensors[i].mqtt_comp.unit = CONST_STR("°C");
 		ctx->lines[line]->sensors[i].mqtt_comp.value_template = CONST_STR("{{ value_json['temperature'] }}");
+		ctx->lines[line]->sensors[i].mqtt_added = true;
 		sys_asprintf(&ctx->lines[line]->sensors[i].mqtt_comp.name, "Temperature_0x%llX",
 					 ctx->lines[line]->sensors[i].address);
 		mqtt_msg_component_register(&ctx->lines[line]->sensors[i].mqtt_comp);
 	}
 }
 
-static int one_wire_sensors_detect(struct one_wire_context_t *ctx, int line)
+static int one_wire_sensor_add(struct one_wire_context_t *ctx, int line, rom_address_t &rom_addr)
 {
-	rom_address_t rom_addr;
 	uint64_t address;
 	int i, j;
 
+	if (line >= ONEWIRE_LINES_MAX || !ctx->lines[line] || !ctx->lines[line]->tempSensor)
+		return -1;
+	address = ctx->lines[line]->tempSensor->to_uint64(rom_addr);
+	if (!address)
+		return -1;
+	for (i = 0; i < ctx->lines[line]->count_on_line; i++) {
+		if (ctx->lines[line]->sensors[i].address == address)
+			return -1;
+	}
+
+	for (j = 0; j < ONEWIRE_SENORS_MAX; j++) {
+		if (address == ctx->lines[line]->saved_mapping[j])
+			break;
+	}
+	if (j >= ONEWIRE_SENORS_MAX) {
+		for (i = 0; i < ctx->lines[line]->count_on_line; i++)
+			if (!ctx->lines[line]->sensors[i].address) {
+				j = i;
+				break;
+			}
+	}
+	if (j >= ONEWIRE_SENORS_MAX)
+		return -1;
+	ctx->lines[line]->sensors[j].rom_addr = rom_addr;
+	ctx->lines[line]->sensors[j].address = address;
+	if (IS_DEBUG_SENSOR(ctx))
+		hlog_info(ONEWIRE_MODULE, "Detected sensor 0x%X on pin %d, saved at index %d",
+				  ctx->lines[line]->sensors[i].address, ctx->lines[line]->pin, j);
+	return 0;
+}
+
+static int one_wire_sensors_detect(struct one_wire_context_t *ctx, int line)
+{
+	uint64_t now = time_ms_since_boot();
+	rom_address_t rom_addr;
+	int i;
+
 	if (!gpio_get(ctx->lines[line]->pin)) {
 		if (ctx->lines[line]->count_on_line) {
-			if (ctx->debug)
+			if (IS_DEBUG_SENSOR(ctx))
 				hlog_info(ONEWIRE_MODULE, "Temperature sensors disconnected from pin %d",
 						  ctx->lines[line]->pin);
 			ctx->lines[line]->count_on_line = 0;
@@ -234,32 +280,15 @@ static int one_wire_sensors_detect(struct one_wire_context_t *ctx, int line)
 		memset(ctx->lines[line]->sensors, 0, ONEWIRE_SENORS_MAX * sizeof(struct one_wire_sensor));
 		return 0;
 	}
-	if (ctx->lines[line]->count_on_line)
-		return ctx->lines[line]->count_on_line;
 	ctx->lines[line]->count_on_line = ctx->lines[line]->tempSensor->find_and_count_devices_on_bus();
 	if (ctx->lines[line]->count_on_line > ONEWIRE_SENORS_MAX)
 		ctx->lines[line]->count_on_line = ONEWIRE_SENORS_MAX;
-	memset(ctx->lines[line]->sensors, 0, ONEWIRE_SENORS_MAX * sizeof(struct one_wire_sensor));
 	for (i = 0; i < ctx->lines[line]->count_on_line; i++) {
 		rom_addr = ctx->lines[line]->tempSensor->get_address(i);
-		address = ctx->lines[line]->tempSensor->to_uint64(rom_addr);
-		for (j = 0; j < ONEWIRE_SENORS_MAX; j++) {
-			if (address == ctx->lines[line]->saved_mapping[j])
-				break;
-		}
-		if (j >= ONEWIRE_SENORS_MAX) {
-			if (ctx->lines[line]->sensors[i].address)
-				continue;
-			j = i;
-		}
-		ctx->lines[line]->sensors[j].rom_addr = rom_addr;
-		ctx->lines[line]->sensors[j].address = address;
-		if (ctx->debug)
-			hlog_info(ONEWIRE_MODULE, "Detected sensor 0x%X on pin %d, saved at index %d",
-					  ctx->lines[line]->sensors[i].address, ctx->lines[line]->pin, j);
+		one_wire_sensor_add(ctx, line, rom_addr);
 	}
+	ctx->lines[line]->last_scan = now;
 	one_wire_mqtt_init(ctx, line);
-
 	return ctx->lines[line]->count_on_line;
 }
 
@@ -274,7 +303,7 @@ static void one_wire_run(void *context)
 		line_idx = 0;
 	line = ctx->lines[line_idx];
 
-	if (!line->count_on_line) {
+	if ((now - line->last_scan) >= RESCAN_INTERVAL_MS){
 		one_wire_sensors_detect(ctx, line_idx);
 		goto out;
 	}
@@ -461,6 +490,26 @@ static int cmd_one_wire_map_delete(cmd_run_context_t *ctx, char *cmd, char *para
 	return 0;
 }
 
+
+static int cmd_one_wire_scan(cmd_run_context_t *ctx, char *cmd, char *params, void *user_data)
+{
+	struct one_wire_context_t *octx = (struct one_wire_context_t *)user_data;
+	int scount = 0;
+	int i;
+
+	UNUSED(ctx);
+	UNUSED(cmd);
+	UNUSED(params);
+
+	for (i = 0; i < octx->count; i++)
+		scount += one_wire_sensors_detect(octx, i);
+
+	hlog_info(ONEWIRE_MODULE, "Detected %d sensors on %d lines", scount, octx->count);
+	one_wire_log(octx);
+
+	return 0;
+}
+
 #define PVAL_SIZE	512
 #define PTMP_SIZE	32
 static int cmd_one_wire_map_save(cmd_run_context_t *ctx, char *cmd, char *params, void *user_data)
@@ -500,7 +549,8 @@ static int cmd_one_wire_map_save(cmd_run_context_t *ctx, char *cmd, char *params
 static app_command_t one_wire_requests[] = {
 	{(char *)"map_show",  (char *)" - Show saved mapping", cmd_one_wire_map_show},
 	{(char *)"map_clear", (char *)" - Clear saved mapping", cmd_one_wire_map_delete},
-	{(char *)"map_save",  (char *)" - Save current state as mapping", cmd_one_wire_map_save}
+	{(char *)"map_save",  (char *)" - Save current state as mapping", cmd_one_wire_map_save},
+	{(char *)"rescan",    (char *)" - Rescan all lines for attached devices", cmd_one_wire_scan}
 };
 
 extern "C" void one_wire_register(void)
