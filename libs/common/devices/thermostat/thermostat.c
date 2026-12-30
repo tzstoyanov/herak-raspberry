@@ -189,6 +189,7 @@ static int therm_device_run(struct thermostat_context_t *ctx, int idx)
 		dev = ctx->devices[idx];
 	if (!dev)
 		return -1;
+	ret = therm_device_read_temperature(dev);
 	if (!dev->enable) {
 		ret = ssr_api_state_get(dev->ssr_id, &state, NULL, NULL);
 		if (!ret && state != dev->ssr_state) {
@@ -198,7 +199,6 @@ static int therm_device_run(struct thermostat_context_t *ctx, int idx)
 		return 0;
 	}
 	state = dev->ssr_state;
-	ret = therm_device_read_temperature(dev);
 	if (!ret && dev->valid_t) {
 		if (dev->current_t >= dev->off_t)
 			state = false;
@@ -249,8 +249,6 @@ static bool therm_log(void *context)
 	for (i = 0; i < ctx->dev_count; i++) {
 		hlog_info(THERMOSTAT_MODULE, "Thermostat %d: %s",
 				  i, ctx->devices[i]->enable ? "enabled" : "disabled");
-		if (!ctx->devices[i]->enable)
-			continue;
 		hlog_info(THERMOSTAT_MODULE, "\tSensor 0x%04X (%s); SSR%d is %s",
 				  ctx->devices[i]->temp_id, therm_temp_senor_name(ctx->devices[i]->temp_provider),
 				  ctx->devices[i]->ssr_id, ctx->devices[i]->ssr_state ? "On" : "Off");
