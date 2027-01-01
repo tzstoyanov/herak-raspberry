@@ -33,7 +33,6 @@ struct rsensor_t {
 
 struct rsens_context_t {
 	sys_module_t mod;
-	int count;
 	struct rsensor_t *sensors[RSENS_MAX];
 	uint32_t debug;
 };
@@ -55,7 +54,9 @@ static bool rsens_log(void *context)
 	int i;
 
 	now = time_ms_since_boot();
-	for (i = 0; i < ctx->count && ctx->sensors[i]; i++) {
+	for (i = 0; i < RSENS_MAX; i++) {
+		if (!ctx->sensors[i])
+			continue;
 		if (ctx->sensors[i]->last_data) {
 			time_msec2datetime(&date, now - ctx->sensors[i]->last_data);
 			time_date2str(time_buff, TIME_STR, &date);
@@ -155,9 +156,9 @@ static void rsens_run(void *context)
 	struct rsens_context_t *ctx = (struct rsens_context_t *)context;
 	int i;
 
-	for (i = 0; i < ctx->count; i++) {
+	for (i = 0; i < RSENS_MAX; i++) {
 		if (!ctx->sensors[i])
-			break;
+			continue;
 		if (!ctx->sensors[i]->subscribed) {
 			if (!mqtt_topic_listen(ctx->sensors[i]->topic, rsens_data_cb, ctx->sensors[i], ctx->sensors[i]->key ? true : false))
 				ctx->sensors[i]->subscribed = true;
@@ -170,11 +171,84 @@ static void rsens_run(void *context)
 	ctx->mod.run = NULL;
 }
 
-static bool rsens_init(struct rsens_context_t **ctx)
+static void rsens_run_restore(struct rsens_context_t *ctx)
+{
+	ctx->mod.run = rsens_run;
+}
+
+static void rsens_delete(struct rsens_context_t *ctx, int idx)
+{
+	if (idx >= RSENS_MAX || !ctx->sensors[idx])
+		return;
+	free(ctx->sensors[idx]->name);
+	free(ctx->sensors[idx]->topic);
+	free(ctx->sensors[idx]->key);
+	free(ctx->sensors[idx]);
+	ctx->sensors[idx] = NULL;
+}
+
+static int rsens_add(struct rsens_context_t *ctx, char *name, char *topic, char *key)
+{
+	int i;
+
+	for (i = 0; i < RSENS_MAX; i++) {
+		if (!ctx->sensors[i])
+			break;
+	}
+	if (i >= RSENS_MAX)
+		return -1;
+	ctx->sensors[i] = calloc(1, sizeof(struct rsensor_t));
+	if (!ctx->sensors[i])
+		return -1;
+	ctx->sensors[i]->name = name;
+	ctx->sensors[i]->topic = topic;
+	ctx->sensors[i]->key = key;
+	ctx->sensors[i]->ctx = ctx;
+	return i;
+}
+
+static int rsens_add_str(struct rsens_context_t *ctx, char *config)
 {
 	char *name = NULL, *topic = NULL, *key = NULL;
-	char *sensors_cfg = param_get(REMOTE_SENSOR);
-	char *rest, *rest1, *tok, *ptok;
+	char *rest1, *ptok;
+	int idx;
+
+	ptok = strtok_r(config, ":", &rest1);
+	if (!ptok || !rest1)
+		goto out_error;
+	name = strdup(ptok);
+	if (!name)
+		goto out_error;
+	ptok = strtok_r(rest1, ":", &rest1);
+	if (!ptok)
+		goto out_error;
+	topic = strdup(ptok);
+	if (!topic)
+		goto out_error;
+	if (rest1) {
+		key = strdup(rest1);
+		if (!key)
+			goto out_error;
+	}
+	idx = rsens_add(ctx, name, topic, key);
+	if (idx < 0)
+		goto out_error;
+	rsens_run_restore(ctx);
+	return idx;
+
+out_error:
+	free(name);
+	free(topic);
+	free(key);
+	return -1;
+
+}
+
+static bool rsens_init(struct rsens_context_t **ctx)
+{
+	char *sensors_cfg = USER_PRAM_GET(REMOTE_SENSOR);
+	char *rest, *tok;
+	int idx = 0;
 	int i;
 
 	(*ctx) = NULL;
@@ -187,61 +261,20 @@ static bool rsens_init(struct rsens_context_t **ctx)
 
 	rest = sensors_cfg;
 	while ((tok = strtok_r(rest, ";", &rest))) {
-		ptok = strtok_r(tok, ":", &rest1);
-		if (!ptok || !rest1)
-			continue;
-		name = strdup(ptok);
-		if (!name)
-			goto out_error;
-		ptok = strtok_r(rest1, ":", &rest1);
-		if (!ptok) {
-			free(name);
-			continue;
-		}
-		topic = strdup(ptok);
-		if (!topic)
-			goto out_error;
-		key = NULL;
-		if (rest1) {
-			key = strdup(rest1);
-			if (!key)
-				goto out_error;
-		}
-
-		(*ctx)->sensors[(*ctx)->count] = calloc(1, sizeof(struct rsensor_t));
-		if (!(*ctx)->sensors[(*ctx)->count])
-			goto out_error;
-		(*ctx)->sensors[(*ctx)->count]->name = name;
-		(*ctx)->sensors[(*ctx)->count]->topic = topic;
-		(*ctx)->sensors[(*ctx)->count]->key = key;
-		(*ctx)->sensors[(*ctx)->count]->ctx = (*ctx);
-		name = NULL;
-		topic = NULL;
-		key = NULL;
-		(*ctx)->count++;
-		if ((*ctx)->count >= RSENS_MAX)
-			break;
+		if (rsens_add_str(*ctx, tok) >= 0)
+			idx++;
 	}
 	__rsens_context = (*ctx);
-	hlog_info(RSENS_MODULE, "%d remote sensors initialized", (*ctx)->count);
+	hlog_info(RSENS_MODULE, "%d remote sensors initialized", idx);
 	return true;
 
 out_error:
 	free(sensors_cfg);
 	if ((*ctx)) {
-		for (i = 0; i < (*ctx)->count; i++) {
-			if (!(*ctx)->sensors[i])
-				break;
-			free((*ctx)->sensors[i]->name);
-			free((*ctx)->sensors[i]->topic);
-			free((*ctx)->sensors[i]->key);
-			free((*ctx)->sensors[i]);
-		}
+		for (i = 0; i < RSENS_MAX; i++)
+			rsens_delete(*ctx, i);
 		free((*ctx));
 	}
-	free(topic);
-	free(name);
-	free(key);
 	return false;
 }
 
@@ -252,6 +285,102 @@ static void rsens_debug_set(uint32_t debug, void *context)
 	if (ctx)
 		ctx->debug = debug;
 }
+
+static int rsens_generate_config(struct rsens_context_t *ctx)
+{
+#ifdef HAVE_SYS_CFG_STORE
+	char *cfgs[RSENS_MAX];
+	char *config = NULL;
+	int i, j = 0;
+	int s, sz = 0;
+	int ret = -1;
+
+	for (i = 0; i < RSENS_MAX; i++)
+		cfgs[i] = NULL;
+	for (i = 0; i < RSENS_MAX; i++) {
+		if (!ctx->sensors[i])
+			continue;
+		s = sys_asprintf(&cfgs[j], "%s%s:%s%s%s",
+			j > 0 ? ";" : "", ctx->sensors[i]->name, ctx->sensors[i]->topic,
+			ctx->sensors[i]->key ? ":" : "",
+			ctx->sensors[i]->key ? ctx->sensors[i]->key : "");
+		if (s > 0)
+			sz += s;
+		j++;
+	}
+	if (!sz) {
+		ret = 0;
+		cfgs_param_del("REMOTE_SENSOR");
+		goto out;
+	}
+	config = calloc(1, sz + 1);
+	if (!config)
+		goto out;
+	s = 0;
+	for (i = 0; i < j; i++) {
+		if ((sz - s) <= 0)
+			break;
+		s += snprintf(config + s, (sz + 1) - s, cfgs[i]);
+	}
+	cfgs_param_set("REMOTE_SENSOR", config);
+	ret = 0;
+out:
+	for (i = 0; i < RSENS_MAX; i++)
+		free(cfgs[i]);
+	free(config);
+	return ret;
+#else /* HAVE_SYS_CFG_STORE */
+	UNUSED(ctx);
+	return 0;
+#endif /* HAVE_SYS_CFG_STORE */
+}
+
+static int cmd_rsens_dell(cmd_run_context_t *cmd_ctx, char *cmd, char *params, void *user_data)
+{
+	struct rsens_context_t *ctx = (struct rsens_context_t *)user_data;
+	int idx;
+
+	UNUSED(cmd_ctx);
+	UNUSED(cmd);
+
+	if (params && params[0] == ':' && strlen(params) >= 2) {
+		idx = rsensor_get_index(params + 1);
+		if (idx < 1) {
+			hlog_warning(RSENS_MODULE, "No sensor with name [%s]\n\r", params + 1);
+			return -1;
+		}
+		rsens_delete(ctx, idx);
+	} else {
+		for (idx = 0; idx < RSENS_MAX; idx++)
+			rsens_delete(ctx, idx);
+	}
+
+	rsens_generate_config(ctx);
+	return 0;
+}
+
+static int cmd_rsens_add(cmd_run_context_t *cmd_ctx, char *cmd, char *params, void *user_data)
+{
+	struct rsens_context_t *ctx = (struct rsens_context_t *)user_data;
+	int ret;
+
+	UNUSED(cmd_ctx);
+	UNUSED(cmd);
+
+	if (!params || strlen(params) < 2 || params[0] != ':')
+		return -1;
+	ret = rsens_add_str(ctx, params + 1);
+	if (ret >= 0)
+		rsens_generate_config(ctx);
+	return 0;
+}
+
+static app_command_t rsens_requests[] = {
+	{"add", ":<name>:<mqtt topic>[:<value key>] - Add new remote sensor with given <name>",
+	  cmd_rsens_add },
+	{"dell", "[:<name>] - Delete a remote sensor with given <name>. If <name> is omitted, all sensors are deleted",
+	  cmd_rsens_dell }
+};
 
 void rsens_register(void)
 {
@@ -264,6 +393,8 @@ void rsens_register(void)
 	ctx->mod.run = rsens_run;
 	ctx->mod.log = rsens_log;
 	ctx->mod.debug = rsens_debug_set;
+	ctx->mod.commands.hooks = rsens_requests;
+	ctx->mod.commands.count = ARRAY_SIZE(rsens_requests);
 	ctx->mod.commands.description = "Remote Sensor";
 	ctx->mod.context = ctx;
 
@@ -279,9 +410,9 @@ int rsensor_get_index(char *name)
 	if (!ctx)
 		return -1;
 
-	for (i = 0; i < ctx->count; i++) {
+	for (i = 0; i < RSENS_MAX; i++) {
 		if (!ctx->sensors[i])
-			break;
+			continue;
 		if (strlen(name) != strlen(ctx->sensors[i]->name))
 			continue;
 		if (strcmp(name, ctx->sensors[i]->name))

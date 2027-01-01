@@ -25,6 +25,15 @@ REMOTE_SENSOR     sensor1:test/sensors/data:temperature;sensor2:test/health;sens
  - `sensor2` transmits data on the MQTT topic `test/health`, not using JSON.
  - `sensor3` transmits data on the MQTT topic `test/sensors/data` in JSON format, using the `pressure` key.
 
+## Commands
+The commands can be executed using the [commands engine](../../services/commands/README.md). The new configuration is [stored](../../services/cfg_store/README.md) on the flash.
+- `add:<name>:<mqtt topic>[:<value key>]` - Add new remote sensor with given `name`. The parameters are in the same format as in [Configuration parameters](#configuration-parameters-in-paramstxt-file)
+- `dell[:<name>]` - Delete a remote sensor with given `name`. If `name` is omitted, all sensors are deleted
+
+Example command for adding a new remote sensor. The device has address `192.168.1.1`, listens on HTTP port `8080` and uses MQTT topic `test/dev`  
+- Using HTTP: `curl http://192.168.1.1:8080/rsensor?add:test:sensor/status:temperature`  
+- Using MQTT: send request to topic `test/dev/command` with content `rsensor?add:test:sensor/status:temperature`.  
+
 ## APIs
 ```
 int rsensor_get_index(char *name);
