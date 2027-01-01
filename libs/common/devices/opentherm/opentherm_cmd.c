@@ -115,17 +115,17 @@ static int cmd_sensor_temperature(cmd_run_context_t *ctx, char *params, void *us
 		octx->data.config.ch_soft.sensor_idx = idx;
 #ifdef HAVE_SYS_CFG_STORE
 		if (t)
-			cfgs_param_set((char *)OPENTHERM_RSENS_CH, t);
+			cfgs_param_set("OPENTHERM_RSENS_CH", t);
 		else
-			cfgs_param_del((char *)OPENTHERM_RSENS_CH);
+			cfgs_param_del("OPENTHERM_RSENS_CH");
 #endif	/* HAVE_SYS_CFG_STORE */
 	} else {
 		octx->data.config.dhw_soft.sensor_idx = idx;
 #ifdef HAVE_SYS_CFG_STORE
 		if (t)
-			cfgs_param_set((char *)OPENTHERM_RSENS_DHW, t);
+			cfgs_param_set("OPENTHERM_RSENS_DHW", t);
 		else
-			cfgs_param_del((char *)OPENTHERM_RSENS_DHW);
+			cfgs_param_del("OPENTHERM_RSENS_DHW");
 #endif	/* HAVE_SYS_CFG_STORE */
 	}
 
