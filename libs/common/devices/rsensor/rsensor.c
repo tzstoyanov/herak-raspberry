@@ -251,18 +251,16 @@ static bool rsens_init(struct rsens_context_t **ctx)
 	int idx = 0;
 	int i;
 
-	(*ctx) = NULL;
-	if (!sensors_cfg || strlen(sensors_cfg) < 1)
-		goto out_error;
-
 	(*ctx) = calloc(1, sizeof(struct rsens_context_t));
 	if ((*ctx) == NULL)
 		goto out_error;
 
-	rest = sensors_cfg;
-	while ((tok = strtok_r(rest, ";", &rest))) {
-		if (rsens_add_str(*ctx, tok) >= 0)
-			idx++;
+	if (sensors_cfg && strlen(sensors_cfg) >= 1) {
+		rest = sensors_cfg;
+		while ((tok = strtok_r(rest, ";", &rest))) {
+			if (rsens_add_str(*ctx, tok) >= 0)
+				idx++;
+		}
 	}
 	__rsens_context = (*ctx);
 	hlog_info(RSENS_MODULE, "%d remote sensors initialized", idx);
