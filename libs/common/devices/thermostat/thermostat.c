@@ -47,6 +47,7 @@ struct therm_device_t {
 	bool	ssr_state;
 	float	off_t;
 	float	on_t;
+	float	hysteresys;
 	float	current_t;
 	bool	valid_t;
 	int		temp_provider;
@@ -60,7 +61,6 @@ struct thermostat_context_t {
 	uint32_t debug;
 	uint8_t dev_count;
 	uint64_t last_run;
-	uint64_t mqtt_last_send;
 	struct therm_device_t *devices[MAX_THERMOSTAT_DEVICES];
 	char mqtt_payload[MQTT_DATA_LEN + 1];
 };
@@ -108,18 +108,25 @@ static int therm_mqtt_dvice_send(struct thermostat_context_t *ctx, int idx)
 	ADD_MQTT_MSG_VAR(",\"temperature\": \"%3.2f\"", dev->current_t);
 	ADD_MQTT_MSG_VAR(",\"t_on\": \"%3.2f\"", dev->on_t);
 	ADD_MQTT_MSG_VAR(",\"t_off\": \"%3.2f\"", dev->off_t);
-	ADD_MQTT_MSG_VAR(",\"hysteresis\": \"%3.2f\"", dev->off_t - dev->on_t);
+	ADD_MQTT_MSG_VAR(",\"hysteresis\": \"%3.2f\"", dev->hysteresys);
 	ADD_MQTT_MSG("}")
 	ctx->mqtt_payload[MQTT_DATA_LEN] = 0;
-
 	return mqtt_msg_component_publish(&ctx->devices[idx]->mqtt_comp[THERM_MQTT_STATE], ctx->mqtt_payload);
 }
 
 static void therm_mqtt_send(struct thermostat_context_t *ctx)
 {
+	uint64_t now = time_ms_since_boot();
 	static int idx;
-	uint64_t now;
 	int i;
+
+	for (i = 0; i < ctx->dev_count; i++) {
+		if (!ctx->devices[i])
+			continue;
+		if ((now - ctx->devices[i]->mqtt_comp[THERM_MQTT_STATE].last_send) < MQTT_SEND_INTERVAL_MS)
+			continue;
+		ctx->devices[i]->mqtt_comp[THERM_MQTT_STATE].force = true;
+	}
 
 	if (idx >= ctx->dev_count)
 		idx = 0;
@@ -131,17 +138,6 @@ static void therm_mqtt_send(struct thermostat_context_t *ctx)
 			return;
 		}
 	}
-
-	now = time_ms_since_boot();
-	if (ctx->mqtt_last_send &&
-	    (now - ctx->mqtt_last_send) < MQTT_SEND_INTERVAL_MS)
-		return;
-	for (i = 0; i < ctx->dev_count; i++) {
-		if (!ctx->devices[i])
-			continue;
-		ctx->devices[i]->mqtt_comp[THERM_MQTT_STATE].force = true;
-	}
-	ctx->mqtt_last_send = now;
 }
 
 static int therm_device_read_temperature(struct therm_device_t *dev)
@@ -249,12 +245,12 @@ static bool therm_log(void *context)
 	for (i = 0; i < ctx->dev_count; i++) {
 		hlog_info(THERMOSTAT_MODULE, "Thermostat %d: %s",
 				  i, ctx->devices[i]->enable ? "enabled" : "disabled");
-		hlog_info(THERMOSTAT_MODULE, "\tSensor 0x%04X (%s); SSR%d is %s",
+		hlog_info(THERMOSTAT_MODULE, "\tSSR%d is %s, Sensor 0x%04X (%s):  %3.2f%s",
+				  ctx->devices[i]->ssr_id, ctx->devices[i]->ssr_state ? "On" : "Off",
 				  ctx->devices[i]->temp_id, therm_temp_senor_name(ctx->devices[i]->temp_provider),
-				  ctx->devices[i]->ssr_id, ctx->devices[i]->ssr_state ? "On" : "Off");
-		hlog_info(THERMOSTAT_MODULE, "\tTemperatures: On %3.2f°C, Off %3.2f°C, current %3.2f%s",
-				  ctx->devices[i]->on_t, ctx->devices[i]->off_t,
 				  ctx->devices[i]->current_t, ctx->devices[i]->valid_t ? "°C" : " (invalid)");
+		hlog_info(THERMOSTAT_MODULE, "\tTemperatures: On %3.2f°C, Off %3.2f°C, histeresys %3.2f",
+				  ctx->devices[i]->on_t, ctx->devices[i]->off_t, ctx->devices[i]->hysteresys);
 	}
 
 	return true;
@@ -453,6 +449,8 @@ static bool therm_config_get(struct thermostat_context_t **ctx)
 			(*ctx)->devices[c]->off_t = f;
 			f = 0;
 			res = sys_strtof(rest2, &f);
+			if (!res)
+				(*ctx)->devices[c]->hysteresys = f;
 		}
 		if (!res && f <= (*ctx)->devices[c]->off_t)
 			(*ctx)->devices[c]->on_t = (*ctx)->devices[c]->off_t - f;
@@ -512,8 +510,9 @@ static int therm_set_temperatures(struct thermostat_context_t *ctx,
 		if (f != ctx->devices[idx]->on_t)
 			update = true;
 		ctx->devices[idx]->on_t = f;
+		ctx->devices[idx]->hysteresys = temperature;
 		if (IS_DEBUG(ctx))
-			hlog_info(THERMOSTAT_MODULE, "Set %d Toff to %f", idx, ctx->devices[idx]->off_t);
+			hlog_info(THERMOSTAT_MODULE, "Set %d Toff to %f, hysteresis to %f", idx, ctx->devices[idx]->off_t, temperature);
 	} else {
 		f = ctx->devices[idx]->off_t - ctx->devices[idx]->on_t;
 		if (f < 0 || temperature < f) {
