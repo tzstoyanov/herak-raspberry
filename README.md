@@ -59,6 +59,10 @@ Minimal application - only the system main loop. Uses the system modules defined
 ### Prerequisites
 - Raspberry PicoW or Pico2W.
 - Wiring, depending on the use case.
+- Pico ARM toolchain. On Fedora:
+```
+sudo dnf install arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++ arm-none-eabi-binutils arm-none-eabi-newlib
+```
 - [Picotool v2.3.0](https://github.com/raspberrypi/picotool)
 
 ### Get the code
